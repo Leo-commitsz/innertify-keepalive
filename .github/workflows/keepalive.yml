@@ -1,35 +1,50 @@
-name: keepalive
+name: innertify keepalive
 
 on:
   schedule:
-    - cron: '0 */5 * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
-  actions: write
-  contents: read
+  contents: write
+
+concurrency:
+  group: innertify-keepalive
+  cancel-in-progress: true
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 5
     steps:
-      - name: Ping continuo
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ping servicios
+        shell: bash
         run: |
-          END=$(( $(date +%s) + 19800 ))
-          while [ "$(date +%s)" -lt "$END" ]; do
-            curl -fsS --max-time 60 --retry 2 --retry-delay 5 https://innertify.cloud/healthz >/dev/null || echo "cloud no responde"
-            curl -fsS --max-time 60 --retry 2 --retry-delay 5 https://innertify-whatsapp.onrender.com/healthz >/dev/null || echo "bot no responde"
-            sleep 300
+          for url in https://innertify.cloud/healthz https://kuhaku-api.onrender.com/api/v1/health; do
+            ok=0
+            for i in 1 2 3; do
+              code=$(curl -sS -o /tmp/health -w '%{http_code}' --max-time 60 "$url" || true)
+              echo "$url -> $code"
+              cat /tmp/health 2>/dev/null || true
+              if [ "$code" = "200" ]; then ok=1; break; fi
+              sleep 15
+            done
+            [ "$ok" = "1" ] || exit 1
           done
 
-      - name: Encadenar el siguiente keepalive
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Mantener activo el schedule
+        if: github.event_name == 'schedule'
+        shell: bash
         run: |
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/DiegoLeo-commits/innertify-keepalive/actions/workflows/keepalive.yml/dispatches \
-            -d '{"ref":"main"}'
+          today=$(date -u +%F)
+          if [ ! -f last-run.txt ] || [ "$(cat last-run.txt)" != "$today" ]; then
+            echo "$today" > last-run.txt
+            git config user.name "Leo-commitsz"
+            git config user.email "287502846+Leo-commitsz@users.noreply.github.com"
+            git add last-run.txt
+            git commit -m "keepalive $today"
+            git push
+          fi
